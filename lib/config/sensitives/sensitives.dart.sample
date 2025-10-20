@@ -1,0 +1,2 @@
+const defaultServerIP = "https://google.com/";
+const defaultTimeoutSec = 60;
