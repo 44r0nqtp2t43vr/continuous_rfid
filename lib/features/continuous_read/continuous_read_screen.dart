@@ -88,16 +88,19 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
   }
 
   void _playSound() async {
-    // Check if player is already playing to avoid restarting unnecessarily
-    if (_audioPlayer.state != PlayerState.playing) {
-      await _audioPlayer.play(AssetSource('match_sound.mp3'));
-      _audioPlayer.setReleaseMode(ReleaseMode.loop); // Loop if match persists
-    }
+    // 1. Stop any currently playing sound to ensure a clean start
+    await _audioPlayer.stop();
+
+    // 2. Set the release mode to 'Release' so the sound plays once and then stops/releases resources.
+    _audioPlayer.setReleaseMode(ReleaseMode.release);
+
+    // 3. Play the sound.
+    await _audioPlayer.play(AssetSource('match_sound.mp3'));
   }
 
   void _stopSound() {
+    // Since we are using ReleaseMode.release, this function mainly ensures a manual stop if needed.
     _audioPlayer.stop();
-    _audioPlayer.setReleaseMode(ReleaseMode.release); // Release resources when stopped
   }
 
   void _updateTargetData() {
