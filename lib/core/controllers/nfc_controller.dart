@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 
+import 'package:flutter/foundation.dart';
 import 'package:get/get_state_manager/src/simple/get_controllers.dart';
 import 'package:nfc_manager/nfc_manager.dart';
 import 'package:nfc_manager/platform_tags.dart';
+
+const List<int> _textRecordType = [84];
 
 class NfcController extends GetxController {
   StreamController<String?>? _streamController;
@@ -102,7 +105,7 @@ class NfcController extends GetxController {
   Future<void> startContinuousSession() async {
     if (_isContinuousSessionActive) return;
 
-    // Initialize stream controller if it's null
+    // Initialize stream controller if it's null (only once)
     _streamController ??= StreamController<String?>.broadcast();
 
     _isContinuousSessionActive = true;
@@ -112,47 +115,68 @@ class NfcController extends GetxController {
       // Always stop any active session before starting a new one
       await NfcManager.instance.stopSession();
       await NfcManager.instance.startSession(
+        // The polling rate is managed by the underlying NFC platform API
         onDiscovered: (NfcTag tag) async {
+          if (!_isContinuousSessionActive) {
+            // Double-check if scanning was stopped while waiting for this callback
+            return;
+          }
+
           String? payload;
           try {
             final ndef = Ndef.from(tag);
             if (ndef != null && ndef.cachedMessage != null) {
               final ndefRecord = ndef.cachedMessage!.records.first;
-              // Check if it's a Text Record (TNF_WELL_KNOWN, RTD_TEXT)
-              if (ndefRecord.typeNameFormat == NdefTypeNameFormat.nfcWellknown && List.from(ndefRecord.type).toString() == [84].toString()) {
-                // 'T' for Text
-                // Decode the payload, skipping the status byte and language code (e.g., 'en')
-                payload = utf8.decode(ndefRecord.payload.skip(3).toList());
+
+              // --- Optimized NDEF Text Record Check ---
+              // Use listEquals for direct byte comparison, avoiding expensive string conversions.
+              if (ndefRecord.typeNameFormat == NdefTypeNameFormat.nfcWellknown && listEquals(ndefRecord.type, _textRecordType)) {
+                final payloadBytes = ndefRecord.payload;
+
+                if (payloadBytes.isNotEmpty) {
+                  // Byte 0 (Status Byte): The lower 6 bits (0x3F) are the length of the language code (L).
+                  final languageCodeLength = payloadBytes.first & 0x3F;
+                  final textStartIndex = 1 + languageCodeLength; // 1 (status byte) + L
+
+                  // --- Efficient Payload Extraction and Decoding ---
+                  if (payloadBytes.length > textStartIndex) {
+                    // Use sublist for efficient byte array slicing without creating a List from Iterable
+                    final textBytes = payloadBytes.sublist(textStartIndex);
+                    payload = utf8.decode(textBytes);
+                  }
+                }
               }
             }
             log("Continuous Read NFC Tag: $payload");
             _streamController?.add(payload); // Add the read data to the stream
           } catch (e) {
             log("Error processing NFC tag: $e");
-            _streamController?.add(null); // Add null on error
+            _streamController?.add(null); // Add null on processing error
           }
         },
       );
     } catch (e) {
       _isContinuousSessionActive = false;
       log("Error starting continuous NFC session: $e");
-      _streamController?.addError("Error: $e");
+      // Send an error to the stream to notify listeners
+      _streamController?.addError("Session Start Error: $e");
     }
   }
 
-  // Stop the continuous NFC reading session
+// Stop the continuous NFC reading session
   void stopContinuousSession() async {
     if (!_isContinuousSessionActive) return;
 
+    // Set the flag FIRST to immediately block new callbacks
     _isContinuousSessionActive = false;
     log("Stopping Continuous NFC Session...");
 
     try {
+      // Attempt to stop the underlying platform session
       await NfcManager.instance.stopSession();
-      // Optional: Start a dummy session to keep NFC active on Android (if needed)
-      // await NfcManager.instance.startSession(onDiscovered: (_) async {});
     } catch (e) {
       log("Error stopping continuous NFC session: $e");
+      // The flag is already set to false, so the session is logically stopped
     }
   }
 

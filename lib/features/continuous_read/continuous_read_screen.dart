@@ -27,6 +27,7 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
   void initState() {
     super.initState();
     _targetData = _targetDataController.text = "BBBB";
+    _audioPlayer.setReleaseMode(ReleaseMode.release);
   }
 
   void _toggleScanning() {
@@ -83,8 +84,8 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
 
   void _playSound() async {
     // Ensures the sound plays once and stops itself on every match read event.
-    await _audioPlayer.stop();
-    _audioPlayer.setReleaseMode(ReleaseMode.release);
+    // await _audioPlayer.stop();
+    // _audioPlayer.setReleaseMode(ReleaseMode.release);
     await _audioPlayer.play(AssetSource('match_sound.mp3'));
   }
 
@@ -107,11 +108,6 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
     // Only update state if the match status changes
     if (_isMatchFound != isCurrentlyMatching) {
       _isMatchFound = isCurrentlyMatching;
-      // if (_isMatchFound) {
-      //   _playSound();
-      // } else {
-      //   _stopSound();
-      // }
       setState(() {});
     } else {
       // Just update the target data display
