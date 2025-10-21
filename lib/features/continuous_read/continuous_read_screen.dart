@@ -23,10 +23,6 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
   String _targetData = "";
   bool _isMatchFound = false;
 
-  // Timer to stop sound after 3 seconds if no longer matching
-  Timer? _soundStopTimer;
-  static const Duration _soundDuration = Duration(seconds: 3);
-
   @override
   void initState() {
     super.initState();
@@ -40,17 +36,14 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
 
     if (_isScanning) {
       nfcController.startContinuousSession();
-      _nfcSubscription = nfcController.tagStream.listen((tagData) {
-        _handleTagRead(tagData);
-      });
+      _nfcSubscription = nfcController.tagStream.listen(_handleTagRead);
     } else {
       _nfcSubscription?.cancel();
       nfcController.stopContinuousSession();
-      _stopSound(); // Ensure sound stops immediately
-      _soundStopTimer?.cancel(); // Cancel any pending sound stop
+      _stopSound();
       setState(() {
         _lastReadTag = "Waiting for scan...";
-        _isMatchFound = false; // Reset match status
+        _isMatchFound = false;
       });
     }
   }
@@ -61,71 +54,70 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
     final currentTarget = _targetData.trim();
     final isMatch = tagData != null && tagData.trim() == currentTarget;
 
-    setState(() {
-      _lastReadTag = tagData ?? "No readable NDEF data";
-      // Update _isMatchFound only if it actually changes, to avoid unnecessary rebuilds
-      if (_isMatchFound != isMatch) {
-        _isMatchFound = isMatch;
-      }
-    });
+    bool shouldUpdateState = false;
+
+    final newTagData = tagData ?? "No readable NDEF data";
+    if (_lastReadTag != newTagData) {
+      _lastReadTag = newTagData;
+      shouldUpdateState = true;
+    }
 
     if (isMatch) {
       _playSound();
-      // Cancel any existing timer to allow continuous play during match
-      _soundStopTimer?.cancel();
-    } else {
-      // If no longer a match, start a timer to stop sound after _soundDuration
-      if (_isMatchFound) {
-        // Only start timer if it was previously a match
-        _soundStopTimer?.cancel(); // Cancel previous if any
-        _soundStopTimer = Timer(_soundDuration, () {
-          _stopSound();
-        });
-      } else {
-        _stopSound(); // Immediately stop if it was never a match
+
+      if (!_isMatchFound) {
+        _isMatchFound = true;
+        shouldUpdateState = true;
       }
+    } else {
+      if (_isMatchFound) {
+        _isMatchFound = false;
+        shouldUpdateState = true;
+      }
+    }
+
+    if (shouldUpdateState) {
+      setState(() {});
     }
   }
 
   void _playSound() async {
-    // 1. Stop any currently playing sound to ensure a clean start
+    // Ensures the sound plays once and stops itself on every match read event.
     await _audioPlayer.stop();
-
-    // 2. Set the release mode to 'Release' so the sound plays once and then stops/releases resources.
     _audioPlayer.setReleaseMode(ReleaseMode.release);
-
-    // 3. Play the sound.
     await _audioPlayer.play(AssetSource('match_sound.mp3'));
   }
 
   void _stopSound() {
-    // Since we are using ReleaseMode.release, this function mainly ensures a manual stop if needed.
     _audioPlayer.stop();
   }
 
   void _updateTargetData() {
-    setState(() {
-      _targetData = _targetDataController.text.trim();
-      // Recalculate match status based on the new target data
-      // This will immediately update the visual feedback if a tag is currently over the reader
-      final currentTarget = _targetData.trim();
-      final isCurrentlyMatching = _lastReadTag.trim() == currentTarget;
+    final newTargetData = _targetDataController.text.trim();
+    if (_targetData == newTargetData) {
+      FocusScope.of(context).unfocus();
+      return;
+    }
 
-      if (_isMatchFound != isCurrentlyMatching) {
-        _isMatchFound = isCurrentlyMatching;
-        if (_isMatchFound) {
-          _playSound();
-          _soundStopTimer?.cancel(); // Ensure sound continues if matched
-        } else {
-          _stopSound(); // Immediately stop if no longer a match
-          _soundStopTimer?.cancel();
-        }
-      } else if (_isMatchFound && !isCurrentlyMatching) {
-        // If it was a match but now isn't, handle sound stop gracefully
-        _stopSound();
-        _soundStopTimer?.cancel();
-      }
-    });
+    _targetData = newTargetData;
+
+    // Check if the currently read tag (if any) matches the new target
+    final isCurrentlyMatching = _lastReadTag.trim() == _targetData;
+
+    // Only update state if the match status changes
+    if (_isMatchFound != isCurrentlyMatching) {
+      _isMatchFound = isCurrentlyMatching;
+      // if (_isMatchFound) {
+      //   _playSound();
+      // } else {
+      //   _stopSound();
+      // }
+      setState(() {});
+    } else {
+      // Just update the target data display
+      setState(() {});
+    }
+
     FocusScope.of(context).unfocus();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('Target data set to: "$_targetData"')),
@@ -137,7 +129,6 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
     _nfcSubscription?.cancel();
     _targetDataController.dispose();
     _audioPlayer.dispose();
-    _soundStopTimer?.cancel();
     super.dispose();
   }
 
@@ -146,7 +137,7 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Continuous NFC Scanner'),
-        backgroundColor: _isMatchFound ? Colors.green[700] : Colors.blue, // AppBar color feedback
+        backgroundColor: _isMatchFound ? Colors.green[700] : Colors.blue,
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
@@ -183,7 +174,7 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
             const SizedBox(height: 10),
             ElevatedButton.icon(
               onPressed: _toggleScanning,
-              icon: Icon(_isScanning ? Icons.nfc_outlined : Icons.nfc),
+              icon: Icon(Icons.nfc),
               label: Text(_isScanning ? 'Stop Continuous Scan' : 'Start Continuous Scan'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: _isScanning ? Colors.red : Colors.green,
@@ -207,25 +198,21 @@ class _ContinuousReadScreenState extends State<ContinuousReadScreen> {
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                // Dynamic background color based on match status
                 color: _isMatchFound ? Colors.green.shade100 : Colors.blueGrey.shade50,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  // Dynamic border color
                   color: _isMatchFound ? Colors.green.shade700 : Colors.blueGrey.shade200,
                   width: 2,
                 ),
               ),
               child: Column(
                 children: [
-                  // Icon feedback
                   Icon(
                     _isMatchFound ? Icons.check_circle_outline : Icons.cancel_outlined,
                     color: _isMatchFound ? Colors.green.shade700 : Colors.red,
                     size: 48,
                   ),
                   const SizedBox(height: 10),
-                  // Text feedback
                   Text(
                     _isMatchFound ? 'MATCH FOUND!' : 'NO MATCH',
                     style: TextStyle(
